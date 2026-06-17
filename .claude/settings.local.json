@@ -1,0 +1,41 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 /home/cesar/.claude/plugins/cache/ui-ux-pro-max-skill/ui-ux-pro-max/2.5.0/.claude/skills/ui-ux-pro-max/scripts/search.py \"automotive dealership document signing payment management institutional\" --design-system -p \"Motores La Victoria\" -f markdown)",
+      "Bash(python3 /home/cesar/.claude/plugins/cache/ui-ux-pro-max-skill/ui-ux-pro-max/2.5.0/.claude/skills/ui-ux-pro-max/scripts/search.py \"automotive dealership document signing payment management institutional\" --design-system -p \"Motores La Victoria\")",
+      "Bash(npm create *)",
+      "Bash(ls \"/home/cesar/Escritorio/Sistema la Victoria/\" && ls \"/home/cesar/Escritorio/\")",
+      "Read(//home/cesar/Escritorio/**)",
+      "Bash(mv \"/home/cesar/Escritorio/Sistema la Victoria/home/cesar/Escritorio/motores-victoria/\"* \"/home/cesar/Escritorio/Sistema la Victoria/\")",
+      "Bash(mv \"/home/cesar/Escritorio/Sistema la Victoria/home/cesar/Escritorio/motores-victoria/\".* \"/home/cesar/Escritorio/Sistema la Victoria/\")",
+      "Bash(rm -rf \"/home/cesar/Escritorio/Sistema la Victoria/home\")",
+      "Bash(npm install *)",
+      "Bash(npx tailwindcss *)",
+      "Bash(mkdir -p \"/home/cesar/Escritorio/Sistema la Victoria/src/components/advisor\" \"/home/cesar/Escritorio/Sistema la Victoria/src/components/client\" \"/home/cesar/Escritorio/Sistema la Victoria/src/components/shared\")",
+      "Bash(npm run *)",
+      "Bash(curl -s -o /dev/null -w \"%{http_code}\" http://localhost:5173)",
+      "Bash(uvx browser-act-cli *)",
+      "Bash(uv tool *)",
+      "Bash(pip show *)",
+      "Bash(pip3 show *)",
+      "Read(//home/cesar/**)",
+      "Bash(DISPLAY=:0 firefox --screenshot /tmp/mlv-advisor.png http://localhost:5173 --window-size=1440,900)",
+      "Read(//tmp/**)",
+      "Bash(cp .env.example .env)",
+      "Bash(npx prisma *)",
+      "Bash(node -e ' *)",
+      "Bash(node prisma/seed.js)",
+      "Bash(echo \"Total: $\\(find \"/home/cesar/Escritorio/Sistema la Victoria/backend/src\" -name \"*.js\")",
+      "Bash(pkill -f \"node src/server.js\")",
+      "Bash(pkill -f \"nodemon\")",
+      "Bash(node src/server.js)",
+      "Bash(curl -s http://localhost:3001/)",
+      "Bash(python3 -m json.tool)",
+      "Bash(curl -s http://localhost:3001/health)",
+      "Bash(curl -s http://localhost:3001/api/v1/bank-accounts -H \"Authorization: Bearer test\")"
+    ],
+    "additionalDirectories": [
+      "/home/cesar/Escritorio/Sistema la Victoria/src/components"
+    ]
+  }
+}

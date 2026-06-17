@@ -1,0 +1,10 @@
+flask>=3.0
+flask-cors
+opencv-python-headless
+numpy
+insightface
+onnxruntime
+torch
+torchvision
+easydict
+scikit-image

@@ -1,0 +1,162 @@
+// Motores La Victoria — Schema de Base de Datos
+// Cambiar provider a "postgresql" para producción.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Asesores ─────────────────────────────────────────────────────────────────
+
+model Advisor {
+  id        String    @id @default(cuid())
+  name      String
+  email     String    @unique
+  password  String
+  isActive  Boolean   @default(true)
+  requests  Request[]
+  createdAt DateTime  @default(now())
+
+  @@map("advisors")
+}
+
+// ─── Catálogo de Cuentas Bancarias Destino ───────────────────────────────────
+
+model BankAccount {
+  id          String    @id @default(cuid())
+  bankName    String
+  accountType String    // "Ahorros USD", "Corriente USD", "Zelle", etc.
+  currency    String    @default("USD")
+  lastFour    String
+  fullNumber  String    // Almacenar cifrado en producción
+  beneficiary String    @default("Motores La Victoria, C.A.")
+  swift       String?
+  isActive    Boolean   @default(true)
+  requests    Request[]
+  createdAt   DateTime  @default(now())
+
+  @@map("bank_accounts")
+}
+
+// ─── Clientes ─────────────────────────────────────────────────────────────────
+
+model Client {
+  id            String     @id @default(cuid())
+  fullName      String
+  cedula        String     @unique
+  email         String
+  residencyType String     // DOMICILIADO | NO_DOMICILIADO | EXTRANJERO
+  kycToken      KycToken?
+  requests      Request[]
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@map("clients")
+}
+
+// ─── Cache de Token KYC (optimización abonos múltiples) ──────────────────────
+
+model KycToken {
+  id            String   @id @default(cuid())
+  clientId      String   @unique
+  client        Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  sessionId     String   // ID de sesión en Authenticsing
+  ocrDataJson   String   // OCR extraído — JSON serializado
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
+
+  @@map("kyc_tokens")
+}
+
+// ─── Solicitudes (núcleo del sistema) ────────────────────────────────────────
+
+model Request {
+  id               String              @id @default(cuid())
+  token            String              @unique  // token del enlace público
+  status           String              @default("PENDING")
+  // PENDING → BIOMETRIC_OK → PAYMENT_SUBMITTED → SIGNED → RECONCILED
+
+  transactionType  String              // TITULAR | TERCERO
+  templateType     String              // FICHA_ABONO_V1 | CARTA_TERCERO_V1
+
+  clientId         String
+  client           Client              @relation(fields: [clientId], references: [id])
+
+  advisorId        String
+  advisor          Advisor             @relation(fields: [advisorId], references: [id])
+
+  bankAccountId    String
+  bankAccount      BankAccount         @relation(fields: [bankAccountId], references: [id])
+
+  vehicleModel     String
+  vehicleDetails   String?
+  agreedAmountUsd  Float
+
+  // Documentación de identidad
+  idDocumentPath   String?
+  ocrResultJson    String?             // JSON serializado del resultado OCR
+  ocrStatus        String              @default("PENDING") // PENDING | PROCESSING | DONE | FAILED
+  kycCacheUsed     Boolean             @default(false)     // true si se saltó OCR/KYC por cache
+
+  // Biometría
+  biometricSessionId  String?
+  biometricStatus     String?          // PENDING | PASSED | FAILED
+
+  // Declaración de pago
+  payment          PaymentDeclaration?
+
+  // Firma
+  signedPdfPath    String?
+  cryptoStamp      String?
+  signedAt         DateTime?
+
+  // Reconciliación
+  reconciledAt     DateTime?
+  advisorNotes     String?
+
+  expiresAt        DateTime
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  auditLogs        AuditLog[]
+
+  @@map("requests")
+}
+
+// ─── Declaración de Pago ──────────────────────────────────────────────────────
+
+model PaymentDeclaration {
+  id              String   @id @default(cuid())
+  requestId       String   @unique
+  request         Request  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  bankOrigin      String
+  accountOrigin   String?
+  referenceNumber String
+  transactionDate String   // ISO date string
+  declaredAmount  Float
+  voucherPath     String   // Ruta del comprobante subido
+
+  createdAt       DateTime @default(now())
+
+  @@map("payment_declarations")
+}
+
+// ─── Auditoría ────────────────────────────────────────────────────────────────
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  requestId String?
+  request   Request? @relation(fields: [requestId], references: [id])
+  action    String   // REQUEST_CREATED | OCR_COMPLETE | BIOMETRIC_PASSED | PAYMENT_SUBMITTED | SIGNED | RECONCILED
+  actor     String   // advisor_id, "client", "system"
+  dataJson  String?  // JSON serializado
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@map("audit_logs")
+}

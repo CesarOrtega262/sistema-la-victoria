@@ -1,0 +1,486 @@
+openapi: 3.0.3
+info:
+  title: Motores La Victoria — API de Firma y Abonos
+  description: |
+    API para la gestión de solicitudes de firma electrónica con validación legal.
+    Integra OCR via OpenRouter, KYC biométrico via Authenticsing y generación de PDF legal.
+
+    **Flujo completo:**
+    1. Asesor crea solicitud con `POST /requests` (sube cédula → OCR en background)
+    2. Cliente abre enlace `GET /requests/:token`
+    3. Cliente pasa biometría `POST /requests/:token/biometrics`
+    4. Cliente declara pago `POST /requests/:token/payment`
+    5. Cliente firma `POST /requests/:token/sign`
+    6. Asesor concilia `POST /requests/:id/reconcile`
+  version: 1.0.0
+  contact:
+    name: Motores La Victoria
+    email: sistemas@motoreslavictoria.com
+
+servers:
+  - url: http://localhost:3001/api/v1
+    description: Desarrollo local
+  - url: https://api.motoreslavictoria.com/api/v1
+    description: Producción
+
+tags:
+  - name: Auth
+    description: Autenticación de asesores
+  - name: Requests
+    description: Gestión de solicitudes (asesor)
+  - name: Portal
+    description: Portal del cliente — firma y pagos
+  - name: Reconcile
+    description: Conciliación administrativa
+  - name: Catalog
+    description: Catálogos del sistema
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    RequestStatus:
+      type: string
+      enum: [PENDING, BIOMETRIC_OK, PAYMENT_SUBMITTED, SIGNED, RECONCILED]
+
+    TransactionType:
+      type: string
+      enum: [TITULAR, TERCERO]
+
+    ResidencyType:
+      type: string
+      enum: [DOMICILIADO, NO_DOMICILIADO, EXTRANJERO]
+
+    BankAccount:
+      type: object
+      properties:
+        id:          { type: string }
+        bankName:    { type: string, example: "Banesco Panamá" }
+        accountType: { type: string, example: "Ahorros USD" }
+        currency:    { type: string, example: "USD" }
+        lastFour:    { type: string, example: "9876" }
+        beneficiary: { type: string, example: "Motores La Victoria, C.A." }
+
+    RequestSummary:
+      type: object
+      properties:
+        id:              { type: string }
+        token:           { type: string }
+        status:          { $ref: '#/components/schemas/RequestStatus' }
+        transactionType: { $ref: '#/components/schemas/TransactionType' }
+        templateType:    { type: string, example: "FICHA_ABONO_V1" }
+        vehicleModel:    { type: string }
+        agreedAmountUsd: { type: number, format: float }
+        signingUrl:      { type: string, format: uri }
+        kycCacheHit:     { type: boolean }
+        expiresAt:       { type: string, format: date-time }
+
+    PaymentData:
+      type: object
+      properties:
+        bankOrigin:      { type: string }
+        referenceNumber: { type: string }
+        transactionDate: { type: string, format: date }
+        declaredAmount:  { type: number }
+        voucherUrl:      { type: string }
+
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+
+paths:
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # AUTH
+  # ════════════════════════════════════════════════════════════════════════════
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Login del asesor
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:    { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Token JWT
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:   { type: string }
+                  advisor: { type: object, properties: { id: {type: string}, name: {type: string}, email: {type: string} } }
+        '401': { description: Credenciales inválidas }
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # CATÁLOGO
+  # ════════════════════════════════════════════════════════════════════════════
+
+  /bank-accounts:
+    get:
+      tags: [Catalog]
+      summary: Lista de cuentas bancarias destino disponibles
+      security: [{ BearerAuth: [] }]
+      responses:
+        '200':
+          description: Lista de cuentas activas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/BankAccount' }
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # SOLICITUDES — Back-Office
+  # ════════════════════════════════════════════════════════════════════════════
+
+  /requests:
+    post:
+      tags: [Requests]
+      summary: |
+        Crear solicitud de firma — Back-Office
+        (Acepta multipart/form-data con documento de identidad)
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [clientName, cedula, email, residencyType, vehicleModel, agreedAmountUsd, bankAccountId, transactionType]
+              properties:
+                clientName:      { type: string, example: "Carlos Mendoza" }
+                cedula:          { type: string, example: "V-12.345.678-0" }
+                email:           { type: string, format: email }
+                residencyType:   { $ref: '#/components/schemas/ResidencyType' }
+                vehicleModel:    { type: string, example: "Toyota Corolla 2026 - Gris" }
+                vehicleDetails:  { type: string, example: "1.8L CVT, Garantía 3 años" }
+                agreedAmountUsd: { type: number, example: 28500.00 }
+                bankAccountId:   { type: string, description: "ID de BankAccount del catálogo" }
+                transactionType: { $ref: '#/components/schemas/TransactionType' }
+                idDocument:      { type: string, format: binary, description: "Cédula/RIF — JPG, PNG o PDF" }
+      responses:
+        '201':
+          description: Solicitud creada — OCR y email se ejecutan en background
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:    { $ref: '#/components/schemas/RequestSummary' }
+        '422': { description: Validación fallida }
+
+    get:
+      tags: [Requests]
+      summary: Listar solicitudes del asesor
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: query
+          name: status
+          schema: { $ref: '#/components/schemas/RequestStatus' }
+        - in: query
+          name: page
+          schema: { type: integer, default: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 20 }
+      responses:
+        '200':
+          description: Lista paginada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: { type: array, items: { $ref: '#/components/schemas/RequestSummary' } }
+                  meta: { type: object, properties: { total: {type: integer}, page: {type: integer}, pages: {type: integer} } }
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # PORTAL DEL CLIENTE
+  # ════════════════════════════════════════════════════════════════════════════
+
+  /requests/{token}:
+    get:
+      tags: [Portal]
+      summary: Cargar datos del portal — Cliente
+      description: |
+        Valida el token y devuelve los datos de la operación.
+        La cuenta bancaria destino se expone sólo con los últimos 4 dígitos.
+        El cliente NO puede cambiar la cuenta destino.
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Datos de la operación
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      token:           { type: string }
+                      status:          { $ref: '#/components/schemas/RequestStatus' }
+                      clientName:      { type: string }
+                      vehicleModel:    { type: string }
+                      agreedAmountUsd: { type: number }
+                      transactionType: { $ref: '#/components/schemas/TransactionType' }
+                      kycRequired:     { type: boolean }
+                      bankAccount:
+                        type: object
+                        properties:
+                          bankName:    { type: string }
+                          accountType: { type: string }
+                          lastFour:    { type: string }
+                          beneficiary: { type: string }
+        '404': { description: Token no encontrado }
+        '410': { description: Enlace expirado }
+
+  /requests/{token}/biometrics:
+    post:
+      tags: [Portal]
+      summary: Iniciar sesión biométrica KYC
+      description: |
+        Sube la foto de referencia a Authenticsing y crea una sesión de prueba de vida.
+        Si el cliente tiene KYC cache vigente, devuelve status BYPASSED.
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Sesión creada o bypassed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status:      { type: string, enum: [PENDING, BYPASSED, PASSED] }
+                      sessionId:   { type: string }
+                      livenessUrl: { type: string, format: uri }
+                      expiresAt:   { type: string, format: date-time }
+
+  /requests/{token}/biometrics/confirm:
+    post:
+      tags: [Portal]
+      summary: Confirmar resultado biométrico (polling o callback de webhook)
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Resultado de la sesión
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status:     { type: string, enum: [PENDING, PASSED, FAILED] }
+                      matchScore: { type: number }
+                      nextStep:   { type: string }
+        '422': { description: Biometría fallida }
+
+  /requests/{token}/payment:
+    post:
+      tags: [Portal]
+      summary: Declarar pago + adjuntar comprobante
+      description: |
+        El comprobante (voucher) es OBLIGATORIO — el endpoint rechaza si no se adjunta archivo.
+        Bloquea el avance a la firma si falta el soporte.
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [bankOrigin, referenceNumber, transactionDate, declaredAmount, voucher]
+              properties:
+                bankOrigin:      { type: string, example: "Mercantil Panamá" }
+                accountOrigin:   { type: string, example: "0105-0001-XXXX-1234" }
+                referenceNumber: { type: string, example: "2026052098765432" }
+                transactionDate: { type: string, format: date, example: "2026-05-20" }
+                declaredAmount:  { type: number, example: 28500.00 }
+                voucher:         { type: string, format: binary, description: "Captura/PDF del comprobante — OBLIGATORIO" }
+      responses:
+        '201':
+          description: Pago declarado
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      paymentId:       { type: string }
+                      referenceNumber: { type: string }
+                      declaredAmount:  { type: number }
+                      status:          { type: string }
+                      nextStep:        { type: string }
+        '400': { description: Comprobante no adjuntado }
+        '422': { description: Validación fallida }
+
+  /requests/{token}/sign:
+    post:
+      tags: [Portal]
+      summary: Generar PDF + Firma Digital + Estampa Criptográfica
+      description: |
+        Operación de un solo paso que:
+        1. Inyecta todos los datos en la plantilla correcta (FICHA_ABONO o CARTA_TERCERO)
+        2. Genera el PDF con PDFKit
+        3. Aplica firma digital via Authenticsing
+        4. Crea estampa criptográfica con sello de tiempo RFC 3161
+        5. Guarda el PDF final y notifica al asesor
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signatureBase64]
+              properties:
+                signatureBase64:
+                  type: string
+                  description: PNG de la firma manuscrita en base64 (data:image/png;base64,...)
+                  example: "data:image/png;base64,iVBORw0KGgoAAAANS..."
+      responses:
+        '200':
+          description: Documento firmado exitosamente
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      status:       { type: string, example: "SIGNED" }
+                      signedPdfUrl: { type: string, format: uri }
+                      cryptoStamp:  { type: string }
+                      tsaTimestamp: { type: string, format: date-time }
+                      signedAt:     { type: string, format: date-time }
+        '409': { description: Estado inválido — pago no declarado }
+
+  # ════════════════════════════════════════════════════════════════════════════
+  # CONCILIACIÓN — Back-Office
+  # ════════════════════════════════════════════════════════════════════════════
+
+  /requests/{id}/reconcile:
+    get:
+      tags: [Reconcile]
+      summary: Ver ficha completa para conciliación
+      description: |
+        Muestra la ficha firmada con estampa criptográfica, el comprobante de pago
+        y los datos completos de la cuenta destino para que el asesor valide los fondos.
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Ficha de conciliación completa
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:              { type: string }
+                      status:          { $ref: '#/components/schemas/RequestStatus' }
+                      clientName:      { type: string }
+                      vehicleModel:    { type: string }
+                      agreedAmountUsd: { type: number }
+                      cryptoStamp:     { type: string }
+                      signedAt:        { type: string, format: date-time }
+                      bankAccount:
+                        type: object
+                        properties:
+                          bankName:    { type: string }
+                          fullNumber:  { type: string }    # Número completo visible al asesor
+                          beneficiary: { type: string }
+                      payment:         { $ref: '#/components/schemas/PaymentData' }
+                      signedPdfUrl:    { type: string, format: uri }
+        '403': { description: Sin acceso a esta solicitud }
+        '409': { description: Solicitud no está en estado SIGNED }
+
+    post:
+      tags: [Reconcile]
+      summary: Confirmar fondos y cerrar operación
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fundsConfirmed]
+              properties:
+                fundsConfirmed: { type: boolean, description: "Debe ser true para confirmar" }
+                advisorNotes:   { type: string, description: "Observaciones opcionales del asesor" }
+      responses:
+        '200':
+          description: Operación conciliada y aprobada
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:       { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      status:        { type: string, example: "RECONCILED" }
+                      reconciledAt:  { type: string, format: date-time }
+        '400': { description: fundsConfirmed no fue true }
+        '409': { description: Estado inválido }
